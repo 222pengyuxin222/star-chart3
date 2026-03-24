@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>指挥舱成员星图 🪐</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            background: #050a19; 
+            background-image: 
+                radial-gradient(circle at 10% 20%, rgba(255,215,0,0.1) 0%, transparent 20%),
+                radial-gradient(circle at 80% 70%, rgba(64,158,255,0.1), transparent 20%),
+                radial-gradient(circle at 40% 80%, rgba(140,140,140,0.1), transparent 20%);
+            color: #fff; 
+            font-family: 微软雅黑, sans-serif; 
+            overflow: hidden;
+            height: 100vh;
+        }
+        .header {
+            text-align: center;
+            padding: 20px 0;
+            position: absolute;
+            top: 0;
+            width: 100%;
+            z-index: 10;
+        }
+        .title { font-size: 24px; font-weight: 300; letter-spacing: 2px; margin-bottom: 8px; color: #f8f9fa; }
+        .subtitle { font-size: 14px; color: #b0b8c4; }
+        
+        .container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+            padding: 80px 40px 40px;
+        }
+        .connection-layer {
+            position: absolute;
+            top: 80px;
+            left: 40px;
+            right: 40px;
+            bottom: 40px;
+            z-index: 1;
+            pointer-events: none;
+        }
+        .connection-line {
+            position: absolute;
+            height: 2px;
+            background: linear-gradient(90deg, rgba(64,158,255,0.4), rgba(255,215,0,0.4));
+            border-radius: 1px;
+            transform-origin: 0 50%;
+            z-index: 1;
+            box-shadow: 0 0 8px rgba(64,158,255,0.2);
+        }
+        .planet-layer {
+            position: absolute;
+            top: 80px;
+            left: 40px;
+            right: 40px;
+            bottom: 40px;
+            z-index: 2;
+        }
+        .planet {
+            position: absolute;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #fff;
+            font-size: 12px;
+            font-weight: 500;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+            cursor: pointer;
+            transition: all 0.3s ease;
+            overflow: hidden;
+            white-space: nowrap;
+            padding: 2px;
+            transform: none !important; /* 强制固定位置 */
+        }
+        /* 星球样式（按参与项目数区分） */
+        .planet-xl { width: 70px; height: 70px; background: linear-gradient(135deg, #ff6b6b 0%, #ff3838 100%); box-shadow: 0 0 0 10px rgba(255,107,107,0.1), 0 0 25px 12px rgba(255,107,107,0.2); --shadow-color: rgba(255,107,107,0.2); }
+        .planet-lg { width: 60px; height: 60px; background: linear-gradient(135deg, #ffd700 0%, #ffb800 100%); box-shadow: 0 0 0 8px rgba(255,215,0,0.1), 0 0 20px 10px rgba(255,215,0,0.2); --shadow-color: rgba(255,215,0,0.2); }
+        .planet-md { width: 45px; height: 45px; background: linear-gradient(135deg, #409eff 0%, #337ecc 100%); box-shadow: 0 0 0 6px rgba(64,158,255,0.1), 0 0 15px 8px rgba(64,158,255,0.15); --shadow-color: rgba(64,158,255,0.2); }
+        .planet-sm { width: 35px; height: 35px; background: linear-gradient(135deg, #8c8c8c 0%, #666666 100%); box-shadow: 0 0 0 4px rgba(140,140,140,0.1), 0 0 10px 5px rgba(140,140,140,0.1); --shadow-color: rgba(140,140,140,0.2); }
+        
+        .planet:hover {
+            transform: scale(1.1) !important;
+            box-shadow: var(--shadow-color) 0 0 0 10px, var(--shadow-color) 0 0 25px 15px, inset 0 2px 4px rgba(255,255,255,0.6);
+        }
+        
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #b0b8c4;
+            font-size: 16px;
+            z-index: 10;
+        }
+        .refresh-tip {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: #8c8c8c;
+            font-size: 12px;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="title">指挥舱成员星图 🪐</div>
+        <div class="subtitle">星球越大=参与项目越多 | 连线=共同参与同一项目 | 数据实时同步</div>
+    </div>
+
+    <div class="loading" id="loading">正在同步多维表数据...</div>
+    <div class="refresh-tip" id="refreshTip">最后同步：--:--:--</div>
+    <div class="container">
+        <div class="connection-layer" id="connectionLayer"></div>
+        <div class="planet-layer" id="planetLayer"></div>
+    </div>
+
+    <script>
+        // ---------------------- 核心配置（替换为你的飞书信息） ----------------------
+        const CONFIG = {
+            appId: "cli_a94b60fef0badbd9",                
+            appSecret: "eQZayMAoGikbE9HgK9uwcf2C2DvJnvpo",        
+            tableId: "tblKvXLv7g2yXMJM",                
+            projectFieldId: "fldICBrAZ5",        
+            membersFieldId: "fldTeCt2Yb",        
+            refreshInterval: 5 * 60 * 1000,         
+
+            // 固定星球位置（已修复语法 + 包含陈霞 + 全员匹配）
+            fixedPlanetPositions: {
+                "李羽彤": { top: "25%", left: "20%" },
+                "彭玉馨": { top: "20%", left: "50%" },
+                "张晟": { top: "25%", left: "80%" },
+                "姚绍朋": { top: "45%", left: "40%" },
+                "林轩宇": { top: "45%", left: "60%" },
+                "田小强": { top: "70%", left: "25%" },
+                "朱家华": { top: "75%", left: "45%" },
+                "路帅": { top: "70%", left: "65%" },
+                "陈霞": { top: "75%", left: "85%" },
+                "张炜怡": { top: "35%", left: "30%" },
+                "姚资朋": { top: "35%", left: "70%" },
+                "郭晨威": { top: "55%", left: "80%" },
+                "范泽博": { top: "25%", left: "35%" },
+                "王震岳": { top: "50%", left: "50%" },
+                "赵雨晴": { top: "20%", left: "10%" },
+                "胡振彪": { top: "40%", left: "85%" },
+                "贾永兴": { top: "15%", left: "70%" },
+                "刘鑫": { top: "60%", left: "10%" },
+                "李壮": { top: "60%", left: "35%" },
+                "郭文燕": { top: "60%", left: "55%" },
+                "徐斐": { top: "15%", left: "30%" },
+                "杜晗": { top: "55%", left: "25%" },
+                "肖雪姣": { top: "30%", left: "50%" },
+                "郝英俊": { top: "15%", left: "50%" },
+                "赵鑫": { top: "65%", left: "75%" },
+                "赵嘉伟": { top: "40%", left: "20%" }
+            }
+        };
+
+        // 缓存：星球像素位置、成员参与项目数、协作关系
+        let planetPixelPos = {};
+        let memberProjectCount = {};
+        let projectMemberMap = {};  
+
+        // ---------------------- 飞书API：拉取项目-成员数据 ----------------------
+        async function getTenantToken() {
+            try {
+                const res = await fetch("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ app_id: CONFIG.appId, app_secret: CONFIG.appSecret })
+                });
+                const data = await res.json();
+                if (!data.tenant_access_token) throw new Error(data.msg || "Token获取失败");
+                return data.tenant_access_token;
+            } catch (err) {
+                throw new Error(`Token错误：${err.message}`);
+            }
+        }
+
+        async function getProjectMemberData(token) {
+            try {
+                const res = await fetch(`https://open.feishu.cn/open-apis/base/v1/tables/${CONFIG.tableId}/records?page_size=100`, {
+                    method: "GET",
+                    headers: { "Authorization": `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (!data.data?.records) throw new Error(data.msg || "拉取数据失败");
+
+                memberProjectCount = {};
+                projectMemberMap = {};
+
+                data.data.records.forEach(record => {
+                    const projectName = record.fields[CONFIG.projectFieldId];
+                    let members = record.fields[CONFIG.membersFieldId];
+
+                    if (Array.isArray(members)) {
+                        members = members.map(m => m.name || m);
+                    } else if (typeof members === "string") {
+                        members = members.split(",").map(m => m.trim());
+                    } else {
+                        return;
+                    }
+
+                    members = members.filter(m => CONFIG.fixedPlanetPositions[m]);
+                    if (members.length < 2) return;
+
+                    members.forEach(m => {
+                        memberProjectCount[m] = (memberProjectCount[m] || 0) + 1;
+                    });
+
+                    projectMemberMap[projectName] = members;
+                });
+
+                if (Object.keys(memberProjectCount).length === 0) throw new Error("无有效项目-成员数据");
+                return true;
+            } catch (err) {
+                throw new Error(`数据解析错误：${err.message}`);
+            }
+        }
+
+        // ---------------------- 生成协作连线 ----------------------
+        function generateConnections() {
+            const connections = new Set();
+
+            Object.values(projectMemberMap).forEach(members => {
+                for (let i = 0; i < members.length; i++) {
+                    for (let j = i + 1; j < members.length; j++) {
+                        const a = members[i];
+                        const b = members[j];
+                        const key = [a, b].sort().join("-");
+                        connections.add(key);
+                    }
+                }
+            });
+
+            return Array.from(connections).map(key => {
+                const [from, to] = key.split("-");
+                return { from, to };
+            });
+        }
+
+        // ---------------------- 渲染逻辑 ----------------------
+        function getPlanetClass(projectCount) {
+            if (projectCount >= 5) return "planet-xl";
+            if (projectCount >= 4) return "planet-lg";
+            if (projectCount >= 2) return "planet-md";
+            return "planet-sm";
+        }
+
+        function renderPlanets() {
+            const planetLayer = document.getElementById("planetLayer");
+            planetLayer.innerHTML = "";
+            planetPixelPos = {};
+
+            Object.keys(CONFIG.fixedPlanetPositions).forEach(memberName => {
+                const pos = CONFIG.fixedPlanetPositions[memberName];
+                const count = memberProjectCount[memberName] || 0;
+
+                const planet = document.createElement("div");
+                planet.className = `planet ${getPlanetClass(count)}`;
+                planet.style.top = pos.top;
+                planet.style.left = pos.left;
+
+                if (pos.left === "50%") {
+                    let size = 35;
+                    if(count >=5) size = 35;
+                    else if(count >=4) size = 30;
+                    else if(count >=2) size = 22.5;
+                    else size = 17.5;
+                    planet.style.marginLeft = `-${size}px`;
+                }
+
+                planet.id = `planet-${memberName}`;
+                planet.innerText = memberName;
+                planetLayer.appendChild(planet);
+
+                const rect = planet.getBoundingClientRect();
+                const containerRect = document.querySelector(".container").getBoundingClientRect();
+                planetPixelPos[memberName] = {
+                    x: rect.left - containerRect.left + rect.width / 2,
+                    y: rect.top - containerRect.top + rect.height / 2
+                };
+            });
+        }
+
+        function renderConnections() {
+            const connectionLayer = document.getElementById("connectionLayer");
+            connectionLayer.innerHTML = "";
+
+            const connections = generateConnections();
+            connections.forEach(conn => {
+                const fromPos = planetPixelPos[conn.from];
+                const toPos = planetPixelPos[conn.to];
+                if (!fromPos || !toPos) return;
+
+                const line = document.createElement("div");
+                line.className = "connection-line";
+                
+                const dx = toPos.x - fromPos.x;
+                const dy = toPos.y - fromPos.y;
+                const length = Math.sqrt(dx * dx + dy * dy);
+                const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+
+                line.style.left = `${fromPos.x}px`;
+                line.style.top = `${fromPos.y}px`;
+                line.style.width = `${length}px`;
+                line.style.transform = `rotate(${angle}deg)`;
+
+                connectionLayer.appendChild(line);
+            });
+        }
+
+        function updateRefreshTip() {
+            const now = new Date();
+            const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+            document.getElementById("refreshTip").innerText = `最后同步：${timeStr}`;
+        }
+
+        // ---------------------- 主流程 ----------------------
+        async function syncAndRender() {
+            try {
+                document.getElementById("loading").style.display = "block";
+                
+                const token = await getTenantToken();
+                await getProjectMemberData(token);
+                renderPlanets();
+                setTimeout(renderConnections, 100);
+                updateRefreshTip();
+
+                document.getElementById("loading").style.display = "none";
+            } catch (err) {
+                document.getElementById("loading").innerText = `同步失败：${err.message}`;
+                console.error("同步错误：", err);
+            }
+        }
+
+        function init() {
+            syncAndRender();
+            setInterval(syncAndRender, CONFIG.refreshInterval);
+
+            window.addEventListener("resize", () => {
+                document.querySelectorAll(".planet").forEach(planet => {
+                    const name = planet.innerText;
+                    const rect = planet.getBoundingClientRect();
+                    const containerRect = document.querySelector(".container").getBoundingClientRect();
+                    planetPixelPos[name] = {
+                        x: rect.left - containerRect.left + rect.width / 2,
+                        y: rect.top - containerRect.top + rect.height / 2
+                    };
+                });
+                renderConnections();
+            });
+        }
+
+        init();
+    </script>
+</body>
+</html>
